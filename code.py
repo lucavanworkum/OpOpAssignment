@@ -14,6 +14,7 @@ import gurobipy as gb
 file_path_flight = os.path.join(os.path.dirname(__file__), "data", "flight data.xlsx")
 file_path_gate = os.path.join(os.path.dirname(__file__), "data", "gate data.xlsx")
 
+#Value from paper, big M for safety time interval constraint
 M_big = 300
 
 # Read the first three columns: flight, aircraft size, and airline.
@@ -44,30 +45,30 @@ t_departure = flight_data.iloc[:, 4].tolist()
 #t_interval: 15 mins between consecutive flights
 t_interval = 15
 
-#d_arrival: distance between arrival gate and bagage hall (column 3 of gate data)
-d_arrival = gate_data.iloc[:, 2].tolist()
-#d_departure: distance from security to departure gate (column 4 of gate data)
-d_departure = gate_data.iloc[:, 3].tolist()
-#d_transit: distance gate to transit counter (column 5 of gate data)
-d_transit = gate_data.iloc[:, 4].tolist()
+#dist_arrival: distance between arrival gate and bagage hall (column 3 of gate data)
+dist_arrival = gate_data.iloc[:, 2].tolist()
+#dist_departure: distance from security to departure gate (column 4 of gate data)
+dist_departure = gate_data.iloc[:, 3].tolist()
+#dist_transit: distance gate to transit counter (column 5 of gate data)
+dist_transit = gate_data.iloc[:, 4].tolist()
 
-#gate_type: gate type, c for contact, r for remote stand
+#gate_type: gate type, c for contact, r for remote stand. Note that, column 5 of gate data is the average and is not used in the model. 
 gate_type = gate_data.iloc[:, 6].tolist()
 # print(gate_type)
 
-#arrival_pass: number of passengers arriving at the airport (column 6 of flight data)
-arrival_pass = flight_data.iloc[:, 5].tolist()
-#departure_pass: number of passengers departing from the airport (column 7 of flight data)
-departure_pass = flight_data.iloc[:, 6].tolist()
-#transit_pass: number of passengers transiting through the airport (column 8 of flight data)
-transit_pass = flight_data.iloc[:, 7].tolist()
-#print(transit_pass)
+#arrival_pax: number of passengers arriving at the airport (column 6 of flight data)
+arrival_pax = flight_data.iloc[:, 5].tolist()
+#departure_pax: number of passengers departing from the airport (column 7 of flight data)
+departure_pax = flight_data.iloc[:, 6].tolist()
+#transit_pax: number of passengers transiting through the airport (column 8 of flight data)
+transit_pax = flight_data.iloc[:, 7].tolist()
+#print(transit_pax)
 
 
         # PREPARE DATA
 
 
-# function to change the time stamps to minutes
+# function to change the time stamps to minutes. In case of data showing in hours.
 def time_to_min(t):
     if isinstance(t, str):
         time = list(map(int, t.split(':')))
@@ -101,6 +102,8 @@ x_c_count = len(c_gates)
 
 model = gb.Model("Gate_Ass")
 
+
+#DECISION VARIABLES y & z 
 # first for var y
 # y[f, g] = 1 if flight f assigned to gate g, 0 otherwise
 y = model.addVars(flights, gates, vtype = gb.GRB.BINARY, name = 'y')  #use binary since either 0 or 1
@@ -120,10 +123,10 @@ model.update()
 
 sizes = {'S': 1, 'M': 2, 'L': 3}
 
-#Constraint 1, aerobridge should at least be 80%
-tot_pax = sum(a + d + t for a, d, t in zip(arrival_pass, departure_pass, transit_pass))
-cont_pax = gb.quicksum(y[f, g] * (a + d + t) for f, a, d, t in zip(flights, arrival_pass, departure_pass, transit_pass) for g in c_gates)
-model.addConstr(cont_pax >= (0.8 * tot_pax), name = 'contact gate pax rate')
+#Constraint 1, 80% of passengers must be assigned to contact gates
+tot_pax = sum(a + d + t for a, d, t in zip(arrival_pax, departure_pax, transit_pax))
+contact_pax = gb.quicksum(y[f, g] * (a + d + t) for f, a, d, t in zip(flights, arrival_pax, departure_pax, transit_pax) for g in c_gates)
+model.addConstr(contact_pax >= (0.8 * tot_pax), name = 'contact gate pax rate')
 
 # Constraint 2, safety time interval 
 for i, fi in enumerate(flights):
@@ -134,15 +137,16 @@ for i, fi in enumerate(flights):
             key = (fi, fj)
 
             for g in gates:
+                #If fi and fj are assigned to same gate, force z to 1 such that can implement the time buffer constraint. If fi and fj are not assigned to same gate, z can be 0 and the time buffer constraint is not enforced.
                 model.addConstr(z[key] >= y[fi, g] + y[fj, g] - 1, name = f"Zlink{fi},{fj},{g}")
 
             model.addConstr(arr_j - dep_i + (1-z[key]) * M_big >= t_interval, name = f"timebuffer {fi}, {fj}")
 
 
-# Constraint 3, gate can accomodate airplane size
-for f, cap_f in zip(flights, aircraft_size):
-    for g, cap_g in zip(gates, gate_size):
-        if sizes[cap_f] > sizes[cap_g]:
+# Constraint 3, gate can accomodate airplane size. Aircraft cannot be assigned to a gate if its size is > gate size.
+for f, size_f in zip(flights, aircraft_size):
+    for g, size_g in zip(gates, gate_size):
+        if sizes[size_f] > sizes[size_g]:
             model.addConstr(y[f, g] == 0, name = f"compatibility {f}, {g}")
 
 # Constraint 4, one and only one gate per flight
@@ -150,11 +154,16 @@ for f in flights:
     model.addConstr(gb.quicksum(y[f, g] for g in gates) == 1, name = f"gate_ass{f}")
 
 
-        # choice menu for mode
+#Verifying amount of constraints added to the model, 1367
+# model.update()
+# print(f"Gate assignment constraints: {model.NumConstrs}")
 
 # Constraint 5 is not needed as a separate constraint: bc binary is defined in variables
 
+#---------------------------------------------------------------------------------
+#OBJECTIVE FUNCTION
 
+# choice menu for mode
 print("select mode:")
 print("1: Z1, 2: Z2, 3: Z1 with bound Z2")
 choice = input("Enter mode (default: 3): ")
@@ -177,64 +186,71 @@ else:
 
         # prepare objective function, make dict from all lists
 
+dist_arrival_dict = dict(zip(gates, dist_arrival))
+dist_departure_dict = dict(zip(gates, dist_departure))
+dist_transit_dict = dict(zip(gates, dist_transit))
 
-d_arrival_dict = dict(zip(gates, d_arrival))
-d_departure_dict = dict(zip(gates, d_departure))
-d_transit_dict = dict(zip(gates, d_transit))
-
-arrival_pass_dict = dict(zip(flights, arrival_pass))
-departure_pass_dict = dict(zip(flights, departure_pass))
-transit_pass_dict = dict(zip(flights, transit_pass))
+arrival_pax_dict = dict(zip(flights, arrival_pax))
+departure_pax_dict = dict(zip(flights, departure_pax))
+transit_pax_dict = dict(zip(flights, transit_pax))
 
 
         # implement objective function Z1 from equation 2
-Z1_eq = gb.quicksum(y[f, g] * (arrival_pass_dict[f] * d_arrival_dict[g] + 
-                               departure_pass_dict[f] * d_departure_dict[g] + 
-                               transit_pass_dict[f] * d_transit_dict[g]) for f in flights for g in gates)
+Z1 = gb.quicksum(y[f, g] * (arrival_pax_dict[f] * dist_arrival_dict[g] + 
+                               departure_pax_dict[f] * dist_departure_dict[g] + 
+                               transit_pax_dict[f] * dist_transit_dict[g]) for f in flights for g in gates)
 
 
         # implement objective function Z2 from equation 6
-al_tot_pax = {}
-al_walk_eq = {}
+#Total number of passengers per airline and total walking distance per airline
+airlines_tot_pax = {}
+airlines_tot_walk = {}
 
 for l in airlines:
-    al_tot_pax[l] = sum(arrival_pass[flights.index(f)] + departure_pass[flights.index(f)] + transit_pass[flights.index(f)] 
+    airlines_tot_pax[l] = sum(arrival_pax[flights.index(f)] + departure_pax[flights.index(f)] + transit_pax[flights.index(f)] 
                         for f in flights_airline[l])
-    al_walk_eq[l] = gb.quicksum(y[f, g] * (arrival_pass_dict[f] * d_arrival_dict[g] + 
-                                           departure_pass_dict[f] * d_departure_dict[g] + 
-                                           transit_pass_dict[f] * d_transit_dict[g]
+    airlines_tot_walk[l] = gb.quicksum(y[f, g] * (arrival_pax_dict[f] * dist_arrival_dict[g] + 
+                                           departure_pax_dict[f] * dist_departure_dict[g] + 
+                                           transit_pax_dict[f] * dist_transit_dict[g]
                                            )
                                            for f in flights_airline[l] for g in gates)
 
-tot_pax_all = sum(al_tot_pax.values())
 
 
         # objective function basaed on mode choice
 if mode == 'Z1':
-    model.setObjective(Z1_eq, gb.GRB.MINIMIZE)
+    model.setObjective(Z1, gb.GRB.MINIMIZE)
     print("mode 1, minimize pax walking distance")
 elif mode == 'Z2':
-    Z1_var = model.addVar(lb=0.0, name="Z1_var")
-    model.addConstr(Z1_var == Z1_eq, name="Z1_def")
-    zmax = model.addVar(lb=0.0, name="zmax")
-    # deviation = model.addVars(airlines, lb=0.0, vtype = gb.GRB.CONTINUOUS, name = "deviation")
-    for l in airlines:
-        airline_average = al_walk_eq[l] / al_tot_pax[l]
-        overall_average = Z1_eq / tot_pax_all
-        share = al_tot_pax[l]/tot_pax_all
-        model.addQConstr(al_walk_eq[l] <= (1 + zmax) * share * Z1_var, name=f"upper_{l}")
-        model.addQConstr(al_walk_eq[l] >= (1 - zmax) * share * Z1_var, name=f"lower_{l}")
+    #Overall_average_walk is S_bar 
+    overall_average_walk = model.addVar(lb=0.0, name="overall_average_walk")
+    model.addConstr(overall_average_walk == Z1 / tot_pax, name="define_overall_average")
+
+    relative_deviation = model.addVars(airlines, lb=-1.0, name="relative_deviation")
+    worst_relative_deviation = model.addVar(lb=0.0, name="worst_relative_deviation")
+    for airline in airlines:
+        airline_average_walk = airlines_tot_walk[airline] / airlines_tot_pax[airline]
+        # Relative deviation is (airline average - overall average) / overall average.
+        # Multiply by the overall average to avoid dividing by a decision variable causing-> nonlinearity
+        model.addQConstr(
+            relative_deviation[airline] * overall_average_walk
+            == airline_average_walk - overall_average_walk,
+            name=f"define_relative_deviation_{airline}",
+        )
+        model.addConstr(
+            worst_relative_deviation >= relative_deviation[airline],
+            name=f"bound_worst_deviation_{airline}",
+        )
 
     model.Params.NonConvex = 2
-    model.setObjective(zmax, gb.GRB.MINIMIZE)
-    # model.setObjective(gb.quicksum(deviation[l] for l in airlines), gb.GRB.MINIMIZE)
+    model.setObjective(worst_relative_deviation, gb.GRB.MINIMIZE)
     print("mode 2, minimize airline unfairness")
 elif mode == 'Z12':
     for l in airlines:
-        share = al_tot_pax[l]/tot_pax_all
-        model.addConstr(al_walk_eq[l] <= (1.0 + epsilon) * share * Z1_eq, name = f"upperbound_fairness_{l}")
-        model.addConstr(al_walk_eq[l] >= (1.0 - epsilon) * share * Z1_eq, name = f"lowerbound_fairness_{l}")
-    model.setObjective(Z1_eq, gb.GRB.MINIMIZE)
+        share = airlines_tot_pax[l]/tot_pax
+        model.addConstr(airlines_tot_walk[l] <= (1.0 + epsilon) * share * Z1, name = f"upperbound_fairness_{l}")
+        model.addConstr(airlines_tot_walk[l] >= (1.0 - epsilon) * share * Z1, name = f"lowerbound_fairness_{l}")
+    model.setObjective(Z1, gb.GRB.MINIMIZE)
 
 
         # Solve and validate
@@ -242,10 +258,9 @@ elif mode == 'Z12':
 
 model.optimize()
 if model.status == gb.GRB.OPTIMAL:
-    z1_out = Z1_eq.getValue()
-    z2_out = zmax.getValue() 
+    z1_out = Z1.getValue()
+
     print(z1_out)
-    print(z2_out)
 
 
         # visualize
