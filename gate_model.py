@@ -273,7 +273,7 @@ if __name__ == "__main__":
         print(z1_out)
 
 
-        # visualize
+    # visualize
 
 
 
@@ -287,12 +287,3 @@ if __name__ == "__main__":
 
 
 
-# thisLHS = LinExpr()
-# thisLHS += y[2]-y[0]+x[0]
-# model.addConstr(lhs=thisLHS, sense=GRB.GREATER_EQUAL, rhs=ub_normal_length[0],
-#                          name='A_C')
-
-# thisLHS = LinExpr()
-# thisLHS += y[9]-y[2]+x[2]
-# model.addConstr(lhs=thisLHS, sense=GRB.GREATER_EQUAL, rhs=ub_normal_length[2],
-#                          name='C_J')

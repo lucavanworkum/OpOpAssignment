@@ -30,8 +30,39 @@ def safety_time_constraint(assignment, safety_time_interval):
     return True
 
 #constraint 3, check for gate size
+def gate_size_constraint(assignment):
+    sizes = {'S': 1, 'M': 2, 'L': 3}
+    size_by_flight = dict(zip(flights, aircraft_size))
+    size_by_gate = dict(zip(gates, gate_size))
 
-#constraint 4, one gate per flight, check if all flights are assigned to a gate
+    for f, g in assignment.items():
+        #From te flight, take the size, and convert size to a number, then compare with the gate size, also converted to a number. If the flight size is larger than the gate size, raise an assertion error.
+        size_f = sizes[size_by_flight[f]]
+        size_g = sizes[size_by_gate[g]]
+        assert size_f <= size_g, (
+            f"Gate size constraint violated: Flight {f} assigned to gate {g} "
+            f"(gate size {size_g} < aircraft size {size_f})"
+        )
+    return True
+
+#constraint 4, one gate per flight, check if all flights are assigned to a gate & if only 1 gate is assigned to a flight.
+def define_assignment_constraint4(y):
+    return {f: [g for g in gates if y[f, g].X > 0.5] for f in flights}
+
+def one_gate_per_flight_constraint(assignment_constraint4):
+    violations = []
+
+    for f in flights:
+        assigned_gates = assignment_constraint4.get(f, [])
+        number_of_gates = len(assigned_gates)
+        if number_of_gates != 1:
+            gate_list = ", ".join(map(str, assigned_gates)) or "none"
+            violations.append(f"Flight {f}: {gate_list}")
+
+    if violations:
+        raise AssertionError("\n".join(violations))
+
+    return True
 
 #should we still check for other constraints?
 #check fairness constraint if it is within bounds???
@@ -63,6 +94,8 @@ if __name__ == "__main__":
     model.optimize()
 
     assignment = gate_assignment(y)
+    #Differen assignment for constraint 4, bc needs a list [] to count amount of assigned gates per flight. 
+    assignment_constraint4 = define_assignment_constraint4(y)
 
     #check constraint 1
     try:
@@ -77,6 +110,19 @@ if __name__ == "__main__":
         print("Safety time interval PASSED")
     except AssertionError as e:
         print(f"Safety time interval FAILED: {e}")
+    #check constraint 3
+    try:
+        gate_size_constraint(assignment)
+        print("Gate size constraint PASSED")
+    except AssertionError as e:
+        print(f"Gate size constraint FAILED: {e}")
+
+    #check constraint 4
+    try:
+        one_gate_per_flight_constraint(assignment_constraint4)
+        print("One gate per flight constraint PASSED")
+    except AssertionError as e:
+        print(f"One gate per flight constraint FAILED: {e}")
 
 
 
