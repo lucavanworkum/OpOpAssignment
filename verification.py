@@ -1,5 +1,7 @@
 from gate_model import *
 import gurobipy as gb
+import matplotlib.pyplot as plt
+
 
 #use this function to get the assignment of flights to gates from the optimization variables, to use later on for verification
 #use >0.5 threshold for 1 to check if gate is used, as been coded with the binary variable y(f,g) in the model
@@ -64,10 +66,71 @@ def one_gate_per_flight_constraint(assignment_constraint4):
 
     return True
 
-#should we still check for other constraints?
+#Checking constraint 5 is not needed.
+
 #check fairness constraint if it is within bounds???
 
+#Check objective functions
 
+#Z1
+from math import isclose
+def check_objective_Z1(Z1, assignment, tolerance=None):
+    distance_by_gate = dict(zip(gates, zip(dist_arrival, dist_departure, dist_transit)))
+    #Calculate the distances per aircraft from the assignment, compare with the objective function value Z1, if not equal, raise an assertion error.
+    z1_check = 0.0
+    for f,arrivals,departure,transit in zip(flights, arrival_pax, departure_pax, transit_pax):
+        g = assignment[f]
+        arrival_distance, departure_distance, transit_distance = distance_by_gate[g]
+        #Get distances from spreadsheet.
+        distance = arrivals*arrival_distance + departure*departure_distance + transit*transit_distance
+        z1_check += distance
+    assert isclose(z1_check, Z1.getValue(), rel_tol=tolerance, abs_tol=1e-6), (
+        f"Z1 mismatch: calculated {z1_check:.6f}, model gives {Z1.getValue():.6f}")
+    return z1_check
+
+#Z2
+def check_objective_Z2(assignment, worst_relative_deviation, tolerance):
+    distance_by_gate = dict(zip(gates, zip(dist_arrival, dist_departure, dist_transit)))    
+    walking_by_airline = dict.fromkeys(airlines, 0.0)
+    passengers_by_airline = dict.fromkeys(airlines, 0)
+    #Calculate the distances per aircraft from the assignment, compare with the objective function value Z2, if not equal, raise an assertion error.
+    for f, airline_name, arrivals, departures, transfers in zip(
+        flights, airline, arrival_pax, departure_pax, transit_pax):
+        g = assignment[f]
+        arrival_distance, departure_distance, transit_distance = distance_by_gate[g]
+
+        flight_distance = (
+            arrivals * arrival_distance
+            + departures * departure_distance
+            + transfers * transit_distance
+        )
+        walking_by_airline[airline_name] += flight_distance
+        passengers_by_airline[airline_name] += arrivals + departures + transfers
+
+    # Divide the total walking distance by the total passenger count to get the average per passenger per ariline.
+    overall_average = (
+        sum(walking_by_airline.values()) / sum(passengers_by_airline.values())
+    )
+
+    # Calculate each airline's signed deviation from the overall average.
+    deviations = {}
+    for airline_name in airlines:
+        airline_average = (
+            walking_by_airline[airline_name] / passengers_by_airline[airline_name]
+        )
+        deviations[airline_name] = (airline_average - overall_average) / overall_average
+
+    # The current Z2 model counts deviations in both directions.
+    worst_airline = max(deviations, key=lambda name: abs(deviations[name]))
+    z2_check = abs(deviations[worst_airline])
+
+    # .X reads the numerical value Gurobi found for the decision variable.
+    solver_z2 = worst_relative_deviation.X
+    assert isclose(z2_check, solver_z2, rel_tol=0.0, abs_tol=tolerance), (
+        f"Z2 mismatch for {worst_airline}: "
+        f"calculated {z2_check:.6%}, model gives {solver_z2:.6%}"
+    )
+    return z2_check, solver_z2
 
 if __name__ == "__main__":
     # Solve and validate
@@ -123,6 +186,23 @@ if __name__ == "__main__":
         print("One gate per flight constraint PASSED")
     except AssertionError as e:
         print(f"One gate per flight constraint FAILED: {e}")
+
+    #check objective function Z1
+    try:
+        z1_check = check_objective_Z1(Z1, assignment, tolerance=1e-6)
+        print(f"Objective function Z1 PASSED: {z1_check:.6f} = {Z1.getValue():.6f}")
+    except AssertionError as e:
+        print(f"Objective function Z1 FAILED: {e}")
+    #check objective function Z2
+    try:
+        z2_check, solver_z2 = check_objective_Z2(assignment, worst_relative_deviation, tolerance=1e-6)
+        print(f"Objective function Z2 PASSED: {z2_check:.6%} = {solver_z2:.6%}")
+    except AssertionError as e:
+        print(f"Objective function Z2 FAILED: {e}")
+
+    #Show assignment result to see no assignment overlaps in time
+    plt.pyplot.figure(figsize=(12, 6))
+    
 
 
 
