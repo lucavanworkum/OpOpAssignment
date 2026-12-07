@@ -1,6 +1,7 @@
 from gate_model import *
 import gurobipy as gb
 import matplotlib.pyplot as plt
+from matplotlib.ticker import FuncFormatter, MultipleLocator
 
 
 #use this function to get the assignment of flights to gates from the optimization variables, to use later on for verification
@@ -132,6 +133,56 @@ def check_objective_Z2(assignment, worst_relative_deviation, tolerance):
     )
     return z2_check, solver_z2
 
+
+def plot_assignment(assignment):
+    import matplotlib.pyplot as plt
+from matplotlib.ticker import FuncFormatter, MultipleLocator
+
+
+def plot_gate_assignments(assignment, mode):
+    # Give each gate its own column on the horizontal axis.
+    gate_positions = {gate: position for position, gate in enumerate(gates)}
+    fig, ax = plt.subplots(figsize=(12, 8), layout="constrained")
+
+    # The model already stores arrival and departure times in minutes.
+    for flight, arrival, departure in zip(flights, t_arrival, t_departure):
+        gate = assignment[flight]
+        x = gate_positions[gate]
+
+        # Draw one box from arrival to departure.
+        ax.bar(
+            x,
+            height=departure - arrival,
+            bottom=arrival,
+            width=0.8,
+            color="steelblue",
+            edgecolor="white",
+        )
+
+        # Put the flight ID halfway up the box.
+        ax.text(
+            x, (arrival + departure) / 2, str(flight),
+            ha="center", va="center", color="white", fontsize=9,
+        )
+
+    ax.set_xticks(range(len(gates)), gates)
+    ax.set_xlabel("Gate")
+    ax.set_ylabel("Time")
+    ax.set_title(f"Gate assignments · {mode}")
+
+    # Show times like 09:30 instead of 570 minutes.
+    ax.yaxis.set_major_locator(MultipleLocator(60))
+    ax.yaxis.set_major_formatter(
+        FuncFormatter(lambda minutes, _: f"{int(minutes) // 60:02d}:{int(minutes) % 60:02d}")
+    )
+    ax.set_ylim(min(t_arrival) - 15, max(t_departure) + 15)
+    ax.invert_yaxis()  # Earlier flights appear at the top.
+    ax.set_axisbelow(True)
+    ax.grid(axis="y", alpha=0.3)
+
+    fig.savefig(f"gate_assignments_{mode}.png", dpi=200)
+    plt.show()
+
 if __name__ == "__main__":
     # Solve and validate
     # choice menu for mode
@@ -201,8 +252,8 @@ if __name__ == "__main__":
         print(f"Objective function Z2 FAILED: {e}")
 
     #Show assignment result to see no assignment overlaps in time
-    plt.pyplot.figure(figsize=(12, 6))
-    
+    plot_gate_assignments(assignment, mode)
+
 
 
 
