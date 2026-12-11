@@ -89,12 +89,12 @@ def check_objective_Z1(Z1, assignment, tolerance=None):
         f"Z1 mismatch: calculated {z1_check:.6f}, model gives {Z1.getValue():.6f}")
     return z1_check
 
-#Z2
-def check_objective_Z2(assignment, worst_relative_deviation, tolerance):
-    distance_by_gate = dict(zip(gates, zip(dist_arrival, dist_departure, dist_transit)))    
+def calculate_airline_deviations(assignment):
+    """Return each airline's signed relative deviation from the overall average."""
+    distance_by_gate = dict(zip(gates, zip(dist_arrival, dist_departure, dist_transit)))
     walking_by_airline = dict.fromkeys(airlines, 0.0)
     passengers_by_airline = dict.fromkeys(airlines, 0)
-    #Calculate the distances per aircraft from the assignment, compare with the objective function value Z2, if not equal, raise an assertion error.
+    # Add each flight's walking distance and passenger count to its airline.
     for f, airline_name, arrivals, departures, transfers in zip(
         flights, airline, arrival_pax, departure_pax, transit_pax):
         g = assignment[f]
@@ -108,7 +108,7 @@ def check_objective_Z2(assignment, worst_relative_deviation, tolerance):
         walking_by_airline[airline_name] += flight_distance
         passengers_by_airline[airline_name] += arrivals + departures + transfers
 
-    # Divide the total walking distance by the total passenger count to get the average per passenger per ariline.
+    # Calculate the overall walking distance per passenger.
     overall_average = (
         sum(walking_by_airline.values()) / sum(passengers_by_airline.values())
     )
@@ -120,7 +120,11 @@ def check_objective_Z2(assignment, worst_relative_deviation, tolerance):
             walking_by_airline[airline_name] / passengers_by_airline[airline_name]
         )
         deviations[airline_name] = (airline_average - overall_average) / overall_average
+    return deviations
 
+
+def check_objective_Z2(assignment, worst_relative_deviation, tolerance):
+    deviations = calculate_airline_deviations(assignment)
     # The current Z2 model counts deviations in both directions.
     worst_airline = max(deviations, key=lambda name: abs(deviations[name]))
     z2_check = abs(deviations[worst_airline])
@@ -132,6 +136,17 @@ def check_objective_Z2(assignment, worst_relative_deviation, tolerance):
         f"calculated {z2_check:.6%}, model gives {solver_z2:.6%}"
     )
     return z2_check, solver_z2
+
+def check_objective_Z12(Z1, assignment, epsilon, tolerance):
+    z1_check = check_objective_Z1(Z1, assignment, tolerance)
+    deviations = calculate_airline_deviations(assignment)
+    worst_airline = max(deviations, key=lambda name: abs(deviations[name]))
+    worst_deviation = abs(deviations[worst_airline])
+    assert worst_deviation <= epsilon + tolerance, (
+        f"{worst_airline} has a deviation of {deviations[worst_airline]:+.6%}, "
+        f"outside the allowed range of ±{epsilon:.6%}"
+    )
+    return z1_check, worst_deviation
 
 
 def plot_assignment(assignment):
@@ -179,8 +194,8 @@ def plot_gate_assignments(assignment, mode):
     ax.invert_yaxis()  # Earlier flights appear at the top.
     ax.set_axisbelow(True)
     ax.grid(axis="y", alpha=0.3)
-
-    fig.savefig(f"gate_assignments_{mode}.png", dpi=200)
+    #save plots to map 'assignment_plots'
+    fig.savefig(f"assignment_plots/gate_assignments_{mode}.png", dpi=200)
     plt.show()
 
 if __name__ == "__main__":
@@ -238,18 +253,27 @@ if __name__ == "__main__":
     except AssertionError as e:
         print(f"One gate per flight constraint FAILED: {e}")
 
-    #check objective function Z1
-    try:
-        z1_check = check_objective_Z1(Z1, assignment, tolerance=1e-6)
-        print(f"Objective function Z1 PASSED: {z1_check:.6f} = {Z1.getValue():.6f}")
-    except AssertionError as e:
-        print(f"Objective function Z1 FAILED: {e}")
-    #check objective function Z2
-    try:
-        z2_check, solver_z2 = check_objective_Z2(assignment, worst_relative_deviation, tolerance=1e-6)
-        print(f"Objective function Z2 PASSED: {z2_check:.6%} = {solver_z2:.6%}")
-    except AssertionError as e:
-        print(f"Objective function Z2 FAILED: {e}")
+    # Mode 3 checks Z1 together with its fairness bound below.
+    if mode != "Z12":
+        try:
+            z1_check = check_objective_Z1(Z1, assignment, tolerance=1e-6)
+            print(f"Objective function Z1 PASSED: {z1_check:.6f} = {Z1.getValue():.6f}")
+        except AssertionError as e:
+            print(f"Objective function Z1 FAILED: {e}")
+    # Only mode 2 has a solver variable for the Z2 objective.
+    if mode == "Z2":
+        try:
+            z2_check, solver_z2 = check_objective_Z2(assignment, worst_relative_deviation, tolerance=1e-6)
+            print(f"Objective function Z2 PASSED: {z2_check:.6%} = {solver_z2:.6%}")
+        except AssertionError as e:
+            print(f"Objective function Z2 FAILED: {e}")
+    elif mode == "Z12":
+        try:
+            z1_check, worst_deviation = check_objective_Z12(Z1, assignment, epsilon, tolerance=1e-6)
+            print(f"Z12 verification PASSED: Z1 = {z1_check:.6f}, "
+                  f"worst deviation = {worst_deviation:.6%}, limit = {epsilon:.6%}")
+        except AssertionError as e:
+            print(f"Z12 verification FAILED: {e}")
 
     #Show assignment result to see no assignment overlaps in time
     plot_gate_assignments(assignment, mode)
