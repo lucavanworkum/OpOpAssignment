@@ -219,7 +219,7 @@ def plot_gantt_chart(assignment, title, filename="validation_gantt_Z12_0.10.png"
     ax.set_xlabel("Time")
     ax.set_ylabel("Gate")
     ax.set_title(title)
-    ax.xaxis.set_major_locator(MultipleLocator(60))
+    ax.xaxis.set_major_locator(MultipleLocator(15))
     ax.xaxis.set_major_formatter(
         FuncFormatter(lambda m, _: f"{int(m) // 60:02d}:{int(m) % 60:02d}")
     )
@@ -310,8 +310,16 @@ if __name__ == "__main__":
     print_validation_tables(code_results, jiang_bm)
     verify_validation_tolerances(code_results, jiang_bm)
     plot_gantt_chart(
-        code_results["Z12_0.10"]["assignment"],
-        title="Gantt chart of aircraft at the gates ($Z_2 \\leq 0.10$)",
-        filename="validation_gantt_Z12_0.10.png",
+        code_results["Z2"]["assignment"],
+        title="Gantt chart of aircraft at the gates (Z_2)",
+        filename="validation_gantt_Z2.png",
     )
     plot_benchmark_comparison(code_results, jiang_bm)
+
+    #    scenarios = [
+        # ("Z1", "Z1", None),
+        # ("Z2", "Z2", None),
+        # ("Z12_0.10", "Z12", 0.10),
+        # ("Z12_0.20", "Z12", 0.20),
+        #"Gantt chart of aircraft at the gates ($Z_2 \\leq 0.10$)"
+        #"validation_gantt_Z12_0.10.png"
