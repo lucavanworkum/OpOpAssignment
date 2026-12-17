@@ -309,3 +309,84 @@ if __name__ == '__main__':
     plt.close()
 
     print(f"\nSaved plots to: {plot_dir}")
+
+
+
+    # --- Print sensitivity summary table & Overleaf LaTeX ---
+    table_order = [
+        ("Baseline",          "Baseline"),
+        ("All gates +1 size", "Increase all gates by 1 size"),
+        ("All gates L",       "Increase all gates to size L"),
+        ("G001 to L",         "Increase gate 1 to size L"),
+        ("G003 to L",         "Increase gate 3 to size L"),
+        ("G004 to L",         "Increase gate 4 to size L"),
+        ("G006 to M",         "Increase gate 6 to size M"),
+        ("G006 to L",         "Increase gate 6 to size L"),
+        ("G007 to L",         "Increase gate 7 to size L"),
+    ]
+
+    n_scen = len(dataset_cols)
+    base_mean = full_feasible_df.loc["Baseline"].mean()
+
+    avg_vals = []
+    pct_vals = []
+    row_records = []
+    for key, label in table_order:
+        if key not in full_feasible_df.index:
+            print(f"Warning: '{key}' missing from full_feasible_df (not {n_scen}/{n_scen} feasible).")
+            continue
+        mean_val = full_feasible_df.loc[key].mean()
+        avg_vals.append(f"{mean_val:.1f}")
+        if key == "Baseline":
+            pct_str = "-"
+        else:
+            # Difference of scenario means relative to baseline mean.
+            # (Alternative: mean of per-scenario % diffs ->
+            #  ((full_feasible_df.loc[key] - full_feasible_df.loc["Baseline"])
+            #   / full_feasible_df.loc["Baseline"] * 100).mean())
+            pct_diff = (mean_val - base_mean) / base_mean * 100
+            pct_str = f"{pct_diff:+.1f}%"
+        pct_vals.append(pct_str)
+        row_records.append((label, mean_val, pct_str))
+
+    summary_df = pd.DataFrame(
+        row_records, columns=["Configuration", f"Average ({n_scen} scenarios) [m]", "Difference [%]"]
+    )
+    print("\n--- Sensitivity Table ---")
+    print(summary_df.to_string(index=False, formatters={f"Average ({n_scen} scenarios) [m]": "{:.1f}".format}))
+
+    # Print horizontal LaTeX table (matches Table 4 layout)
+    latex_headers = [
+        "\\shortstack{Baseline}",
+        "\\shortstack{All gates\\\\+1 size}",
+        "\\shortstack{All gates\\\\to L}",
+        "\\shortstack{Gate 1\\\\to L}",
+        "\\shortstack{Gate 3\\\\to L}",
+        "\\shortstack{Gate 4\\\\to L}",
+        "\\shortstack{Gate 6\\\\to M}",
+        "\\shortstack{Gate 6\\\\to L}",
+        "\\shortstack{Gate 7\\\\to L}",
+    ]
+    used_headers = [h for (k, _), h in zip(table_order, latex_headers) if k in full_feasible_df.index]
+    pct_latex = [p.replace("%", "\\%") for p in pct_vals]
+
+    print("\n--- LaTeX Table (Horizontal) ---")
+    print("\\begin{table}[htbp]")
+    print("    \\centering")
+    print(f"    \\caption{{Average walking distances after increasing gate sizes with $Z_2 \\leq {EPSILON:.2f}$.}}")
+    print("    \\label{tab:gate_sensitivity}")
+    print("    \\renewcommand{\\arraystretch}{1.25}")
+    print("    \\resizebox{\\textwidth}{!}{%")
+    print(f"    \\begin{{tabular}}{{|l {'c' * len(used_headers)}|}}")
+    print("        \\hline")
+    print("        \\rowcolor{gray!45}")
+    print("        \\textbf{Metric} & " + " & ".join(f"\\textbf{{{h}}}" for h in used_headers) + " \\\\")
+    print("        \\hline")
+    print("        \\rowcolor{white}")
+    print(f"        Average over {n_scen} scenarios [m] & " + " & ".join(avg_vals) + " \\\\")
+    print("        \\rowcolor{gray!15}")
+    print("        Difference [\\%] & " + " & ".join(pct_latex) + " \\\\")
+    print("        \\hline")
+    print("    \\end{tabular}%")
+    print("    }")
+    print("\\end{table}")
